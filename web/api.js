@@ -49,7 +49,6 @@ export async function exportPng(projectId, document, mode = 'visible', layerIds 
     body: JSON.stringify({expectedRevision: document.revision, document, mode, layerIds, includeLabels}),
   }));
 }
-export async function modelStatus() { return responseValue(await fetch('/api/v1/model/status')); }
 export async function defaultCatalog() { return responseValue(await fetch('/api/v1/catalog/default')); }
 export async function parseCatalog(xml) {
   return responseValue(await fetch('/api/v1/catalog/parse', {
@@ -58,21 +57,22 @@ export async function parseCatalog(xml) {
     body: JSON.stringify({xml}),
   }));
 }
-export async function modelSettings() { return responseValue(await fetch('/api/v1/model/settings')); }
-export async function saveModelSettings(settings) {
-  return responseValue(await fetch('/api/v1/model/settings', {
-    method: 'PUT',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(settings),
-  }));
+function modelHeaders(config = {}) {
+  const headers = {'Content-Type': 'application/json'};
+  if (config.endpoint) headers['X-Model-Endpoint'] = config.endpoint;
+  if (config.model) headers['X-Model-Model'] = config.model;
+  if (config.apiKey) headers['X-Model-Key'] = config.apiKey;
+  if (config.timeoutSeconds) headers['X-Model-Timeout-Seconds'] = String(config.timeoutSeconds);
+  if (config.maxOutputTokens) headers['X-Model-Max-Output-Tokens'] = String(config.maxOutputTokens);
+  return headers;
 }
-export async function testModel() {
-  return responseValue(await fetch('/api/v1/model/test', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}));
+export async function testModel(config) {
+  return responseValue(await fetch('/api/v1/model/test', {method: 'POST', headers: modelHeaders(config), body: '{}'}));
 }
-export async function requestProposal(projectId, document, mode, instruction, remoteConsent) {
+export async function requestProposal(projectId, document, mode, instruction, remoteConsent, config) {
   return responseValue(await fetch(`/api/v1/projects/${projectId}/model/proposals`, {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: modelHeaders(config),
     body: JSON.stringify({baseRevision: document.revision, document, mode, instruction, remoteConsent}),
   }));
 }

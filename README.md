@@ -49,18 +49,27 @@ Manual annotation works without any model configuration.
 
 ## Model configuration
 
-Use **Model settings** in the UI to maintain the endpoint, model name, timeout, remote-call switch, and API key. Endpoint/model/timeout/switch are cached in browser `localStorage`; the API key is never stored in browser storage and is returned to the UI only as a mask. Server settings are stored under the runtime data directory, which is ignored by Git.
+Everyone who opens the page supplies their own OpenAI-compatible endpoint, model, and API key in **Model settings**. Endpoint, model, timeout, and max output tokens are cached in browser `localStorage`; the API key lives only in `sessionStorage` for the current tab. Each model request carries them in headers, and the server never stores, logs, or echoes the key:
 
-You can also provide environment variables or an optional private file outside the repository (the WSL helper reads `~/.imagelabeling/model.env` by default):
+```
+X-Model-Endpoint: https://model.example.com/v1/chat/completions
+X-Model-Model: your-vision-model
+X-Model-Key: <the caller's key>
+```
+
+This is what lets several people share one instance and spend their own quota. Because callers choose the endpoint, the server refuses endpoints that resolve to loopback, private, link-local, or reserved addresses so it cannot be used as a proxy into its own network; set `LABEL_MODEL_ALLOW_PRIVATE_ENDPOINTS=true` when every caller is trusted and a local model is required. The server rejects a key that is not accompanied by an endpoint and model in the same request, and rejects keys submitted to the settings endpoint, so a stored key can never be redirected to a different endpoint. A key left in `data/model-settings.json` or `LABEL_MODEL_API_KEY` by an older version is ignored — delete it.
+
+Server-side settings hold only non-secret defaults: endpoint, model, timeout, max output tokens, and the remote-call switch. They come from `data/model-settings.json` or environment variables and can be updated with `PUT /api/v1/model/settings`. Remote calls stay disabled until `LABEL_MODEL_REMOTE_ENABLED=true`:
 
 ```bash
 export LABEL_MODEL_URL="https://model.example.com/v1/chat/completions"
 export LABEL_MODEL_NAME="your-vision-model"
-export LABEL_MODEL_API_KEY="..."
 export LABEL_MODEL_REMOTE_ENABLED=true
 ```
 
-Remote model calls are disabled by default. Enabling them and clicking a generation button sends a resized image, detection catalog, current visible structured state, and instruction to the configured endpoint. Local paths and filenames are not placed in the model prompt. Returned operations remain suggestions until reviewed and accepted.
+Reasoning models count their hidden reasoning tokens toward the output limit. If an annotation request is cut off before any JSON is produced, raise **max output tokens** (default 32000) in Model settings and try again.
+
+Remote model calls are disabled by default. Enabling them and clicking a generation button sends a resized image, detection catalog, current visible structured state, and instruction to the endpoint supplied by that browser. Local paths and filenames are not placed in the model prompt. Returned operations remain suggestions until reviewed and accepted.
 
 ## Workflow
 
@@ -96,7 +105,7 @@ node scripts/ui-smoke.mjs
 
 ## Data and security
 
-Runtime data defaults to `data/` and can be changed with `LABEL_DATA_DIR`. It contains source images, project snapshots, XML, exports, and model settings, and must never be committed. Keep API keys outside the repository and restrict access to the runtime directory. On platforms where Unix file modes are not enforced (for example some mounted Windows filesystems), verify the host ACL separately.
+Runtime data defaults to `data/` and can be changed with `LABEL_DATA_DIR`. It contains source images, project snapshots, XML, exports, and non-secret model defaults, and must never be committed. API keys are never written there: each browser keeps its own key in `sessionStorage` and sends it with model requests. Any script served from the same origin can read that key, so keep the deployment and reverse proxy trusted, serve it over HTTPS, and avoid logging request headers. Restrict access to the runtime directory; on platforms where Unix file modes are not enforced (for example some mounted Windows filesystems), verify the host ACL separately.
 
 ## License
 

@@ -520,7 +520,7 @@ async function callModel(mode) {
   try {
     hideError();
     toast('模型请求中…');
-    const proposal = await api.requestProposal(store.projectId, store.document, mode, $('#chatInstruction').value, true);
+    const proposal = await api.requestProposal(store.projectId, store.document, mode, $('#chatInstruction').value, true, modelConfig());
     store.setProposal(proposal);
     switchTab('model');
     store.emit();
@@ -545,12 +545,13 @@ function settingsMessage(text, error = false) {
 }
 
 const SETTINGS_CACHE_KEY = 'imagelabeling.modelSettings.v1';
+const SESSION_KEY = 'imagelabeling.sessionApiKey.v1';
 
 function readSettingsCache() {
   try {
     const value = JSON.parse(localStorage.getItem(SETTINGS_CACHE_KEY) || 'null');
     if (!value || typeof value !== 'object') return null;
-    // Migrate old versions that stored the API key in localStorage.
+    // Never keep a key in persistent storage; older versions may have left one behind.
     if ('apiKey' in value) {
       delete value.apiKey;
       localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(value));
@@ -564,98 +565,98 @@ function writeSettingsCache(state) {
     endpoint: state.endpoint,
     model: state.model,
     timeoutSeconds: state.timeoutSeconds,
-    remoteEnabled: !!state.remoteEnabled,
+    maxOutputTokens: state.maxOutputTokens,
   };
   try { localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(payload)); } catch { /* private mode */ }
 }
 
+function readSessionKey() {
+  try { return sessionStorage.getItem(SESSION_KEY) || ''; } catch { return ''; }
+}
+
+function writeSessionKey(key) {
+  try {
+    if (key) sessionStorage.setItem(SESSION_KEY, key);
+    else sessionStorage.removeItem(SESSION_KEY);
+  } catch { /* private mode */ }
+}
+
+function modelConfig() {
+  return {...(readSettingsCache() || {}), apiKey: readSessionKey()};
+}
+
+function refreshModelStatus() {
+  const config = modelConfig();
+  if (!config.endpoint || !config.model) {
+    $('#modelStatus').textContent = '模型未配置；请点击顶部“模型设置”填写 endpoint、模型和 API Key。';
+    return;
+  }
+  let host = config.endpoint;
+  try { host = new URL(config.endpoint).host; } catch { /* keep raw value */ }
+  $('#modelStatus').textContent = config.apiKey
+    ? `模型：${config.model} · ${host} · 密钥仅保存在当前标签页`
+    : `模型：${config.model} · ${host} · 请在模型设置中填写本次会话的 API Key`;
+}
+
 function fillSettings(state) {
-  $('#settingEndpoint').value = state.endpoint;
-  $('#settingModel').value = state.model;
-  $('#settingTimeout').value = state.timeoutSeconds;
-  $('#settingRemote').checked = !!state.remoteEnabled;
+  $('#settingEndpoint').value = state.endpoint || '';
+  $('#settingModel').value = state.model || '';
+  $('#settingTimeout').value = state.timeoutSeconds ?? 180;
+  $('#settingMaxOutputTokens').value = state.maxOutputTokens ?? 32000;
   $('#settingApiKey').value = '';
-  $('#settingKeyState').textContent = state.apiKeySet ? `当前已保存密钥：${state.apiKeyMask}` : '当前未保存密钥';
+  $('#settingApiKey').placeholder = state.apiKey ? `已填本次会话密钥（••••${state.apiKey.slice(-4)}）` : '仅保存在当前浏览器标签页';
+  $('#settingKeyState').textContent = state.apiKey
+    ? '密钥只保存在本标签页，随每次模型请求发送给服务端，不写入服务器或浏览器持久存储。'
+    : '尚未填写密钥；手动标注不受影响。';
 }
 
-async function refreshModelStatus() {
-  try {
-    const info = await api.modelStatus();
-    $('#modelStatus').textContent = info.configured
-      ? `模型：${info.model} · ${info.endpointHost} · 远端调用${info.remoteEnabled ? '已启用' : '已禁用'}`
-      : '模型未配置；请点击顶部“模型设置”填写 endpoint 和 API Key。';
-  } catch (error) { $('#modelStatus').textContent = error.message; }
+function openSettings() {
+  $('#settingsMessage').classList.add('hidden');
+  fillSettings(modelConfig());
+  $('#settingsDialog').showModal();
 }
 
-async function openSettings() {
-  try {
-    $('#settingsMessage').classList.add('hidden');
-    const state = await api.modelSettings();
-    const cache = readSettingsCache();
-    fillSettings(cache ? {
-      ...state,
-      endpoint: cache.endpoint || state.endpoint,
-      model: cache.model || state.model,
-      timeoutSeconds: cache.timeoutSeconds || state.timeoutSeconds,
-      remoteEnabled: cache.remoteEnabled ?? state.remoteEnabled,
-    } : state);
-    $('#settingsDialog').showModal();
-  } catch (error) { showError('读取模型设置失败', error.message); }
-}
-
-async function persistSettings(extra = {}) {
-  const payload = {
-    endpoint: $('#settingEndpoint').value.trim(),
-    model: $('#settingModel').value.trim(),
-    timeoutSeconds: Number($('#settingTimeout').value || 180),
-    remoteEnabled: $('#settingRemote').checked,
-    ...extra,
-  };
-  if (!extra.clearApiKey && $('#settingApiKey').value.trim()) payload.apiKey = $('#settingApiKey').value.trim();
-  const state = await api.saveModelSettings(payload);
+function persistSettings() {
+  const endpoint = $('#settingEndpoint').value.trim();
+  const model = $('#settingModel').value.trim();
+  const timeoutSeconds = Number($('#settingTimeout').value || 180);
+  const maxOutputTokens = Number($('#settingMaxOutputTokens').value || 32000);
+  if (!endpoint) throw new Error('Endpoint 不能为空');
+  if (!model) throw new Error('模型名称不能为空');
+  if (!(timeoutSeconds >= 5 && timeoutSeconds <= 3600)) throw new Error('超时需在 5-3600 秒之间');
+  if (!(maxOutputTokens >= 256 && maxOutputTokens <= 200000)) throw new Error('最大输出 tokens 需在 256-200000 之间');
+  writeSettingsCache({endpoint, model, timeoutSeconds, maxOutputTokens});
+  const key = $('#settingApiKey').value.trim();
+  if (key) writeSessionKey(key);
+  const state = modelConfig();
   fillSettings(state);
-  writeSettingsCache(state);
-  await refreshModelStatus();
+  refreshModelStatus();
   return state;
-}
-
-async function hydrateSettingsFromCache() {
-  const cache = readSettingsCache();
-  if (!cache || !cache.endpoint) return;
-  try {
-    const state = await api.modelSettings();
-    const saved = await api.saveModelSettings({
-      endpoint: cache.endpoint,
-      model: cache.model || state.model,
-      timeoutSeconds: cache.timeoutSeconds || state.timeoutSeconds,
-      remoteEnabled: cache.remoteEnabled ?? state.remoteEnabled,
-    });
-    writeSettingsCache(saved);
-  } catch { /* server settings remain authoritative */ }
 }
 
 $('#modelSettingsButton').onclick = openSettings;
 $('#settingsCloseButton').onclick = () => $('#settingsDialog').close();
-$('#settingsForm').onsubmit = async event => {
+$('#settingsForm').onsubmit = event => {
   event.preventDefault();
-  try { await persistSettings(); settingsMessage('已保存。新的 endpoint / 密钥将在下一次模型请求生效。'); }
+  try { persistSettings(); settingsMessage('已保存到当前浏览器；密钥仅保留在本标签页。'); }
   catch (error) { settingsMessage(error.message, true); }
 };
 $('#settingsTestButton').onclick = async () => {
   try {
-    settingsMessage('正在保存并测试连接…');
-    await persistSettings();
-    const result = await api.testModel();
+    settingsMessage('正在测试连接…');
+    const result = await api.testModel(persistSettings());
     settingsMessage(`连接成功：${result.model} 返回“${result.reply || 'OK'}”`);
   } catch (error) { settingsMessage(`连接失败：${error.message}`, true); }
 };
-$('#settingsClearKeyButton').onclick = async () => {
-  if (!confirm('确定清除已保存的 API Key？')) return;
-  try { await persistSettings({clearApiKey: true}); settingsMessage('API Key 已清除。'); }
-  catch (error) { settingsMessage(error.message, true); }
+$('#settingsClearKeyButton').onclick = () => {
+  if (!confirm('确定清除当前标签页的 API Key？')) return;
+  writeSessionKey('');
+  fillSettings(modelConfig());
+  refreshModelStatus();
+  settingsMessage('已清除当前标签页的密钥。');
 };
 
-hydrateSettingsFromCache().finally(refreshModelStatus);
+refreshModelStatus();
 
 window.addEventListener('beforeunload', event => {
   if (store.dirty) { event.preventDefault(); event.returnValue = ''; }

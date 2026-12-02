@@ -3,9 +3,11 @@ from __future__ import annotations
 import argparse
 import copy
 import io
+import ipaddress
 import json
 import mimetypes
 import os
+import socket
 import sys
 import traceback
 import urllib.parse
@@ -24,7 +26,7 @@ from backend.model_adapter import ModelAdapter, ModelError
 from backend.models import now_iso
 from backend.operations import apply_operations
 from backend.png_renderer import render_png
-from backend.settings import SettingsStore
+from backend.settings import SettingsStore, normalize_endpoint
 from backend.validation import validation_result
 from backend.workspace import DEFAULT_CATALOG_PATH, WorkspaceError, WorkspaceStore, load_default_catalog, parse_catalog_xml, temporary_upload
 from backend.xml_adapter import atomic_save, document_to_xml, xml_to_document
@@ -43,6 +45,66 @@ class ApiError(ValueError):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
         self.status = status
+
+
+def _bounded_int(value, low: int, high: int, label: str) -> int:
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        raise ApiError(f"{label} must be an integer") from None
+    if not low <= number <= high:
+        raise ApiError(f"{label} must be between {low} and {high}")
+    return number
+
+
+def _assert_public_endpoint(endpoint: str) -> None:
+    """Refuse endpoints that resolve to local or private addresses.
+
+    Callers choose the endpoint in BYOK mode, so the server must not become a proxy
+    into its own network. Local models can still be enabled explicitly.
+    """
+    if os.environ.get("LABEL_MODEL_ALLOW_PRIVATE_ENDPOINTS", "").lower() in ("1", "true", "yes"):
+        return
+    host = urllib.parse.urlparse(endpoint).hostname
+    if not host:
+        raise ApiError("endpoint must be an absolute http(s) URL")
+    try:
+        addresses = {item[4][0].split("%")[0] for item in socket.getaddrinfo(host, None)}
+    except socket.gaierror:
+        raise ApiError("endpoint host cannot be resolved") from None
+    for raw in addresses:
+        address = ipaddress.ip_address(raw)
+        if address.is_private or address.is_loopback or address.is_link_local or address.is_reserved or address.is_multicast or address.is_unspecified:
+            raise ApiError("endpoint must not resolve to a local or private address")
+
+
+def model_config_from_headers(headers) -> dict:
+    """Per-request model configuration; the API key is never read from server state.
+
+    A key is accepted only together with endpoint and model in the same request, so a
+    caller-supplied key can never be paired with a server-side endpoint it did not choose.
+    """
+    config = SETTINGS.load()
+    endpoint = str(headers.get("X-Model-Endpoint") or "").strip()
+    name = str(headers.get("X-Model-Model") or "").strip()
+    key = str(headers.get("X-Model-Key") or "").strip()
+    timeout = str(headers.get("X-Model-Timeout-Seconds") or "").strip()
+    tokens = str(headers.get("X-Model-Max-Output-Tokens") or "").strip()
+    if len(key) > 4096:
+        raise ApiError("API key is too long")
+    if key and not (endpoint and name):
+        raise ApiError("X-Model-Key requires X-Model-Endpoint and X-Model-Model in the same request")
+    if endpoint:
+        config["endpoint"] = normalize_endpoint(endpoint)
+        _assert_public_endpoint(config["endpoint"])
+    if name:
+        config["model"] = name
+    config["apiKey"] = key
+    if timeout:
+        config["timeoutSeconds"] = _bounded_int(timeout, 5, 3600, "timeout")
+    if tokens:
+        config["maxOutputTokens"] = _bounded_int(tokens, 256, 200000, "max output tokens")
+    return config
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -125,7 +187,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/v1/catalog/parse":
             return self._json({"expected": parse_catalog_xml(self._json_body().get("xml", ""))})
         if path == "/api/v1/model/test":
-            return self._json(model_adapter().ping())
+            return self._json(ModelAdapter(model_config_from_headers(self.headers)).ping())
         parts = path.strip("/").split("/")
         if len(parts) >= 5 and parts[:3] == ["api", "v1", "projects"]:
             project_id = parts[3]
@@ -165,7 +227,7 @@ class Handler(BaseHTTPRequestHandler):
                 snapshot = STORE.read_snapshot(project_id)
                 if body.get("baseRevision") != snapshot.get("revision"):
                     raise ApiError("model proposal base revision is stale", 409)
-                proposal = model_adapter().request(STORE.image_path(project_id), body.get("document", snapshot), body.get("mode", "initial"), body.get("instruction", ""), body.get("remoteConsent", False))
+                proposal = ModelAdapter(model_config_from_headers(self.headers)).request(STORE.image_path(project_id), body.get("document", snapshot), body.get("mode", "initial"), body.get("instruction", ""), body.get("remoteConsent", False))
                 return self._json(proposal)
         raise ApiError("route not found", 404)
 

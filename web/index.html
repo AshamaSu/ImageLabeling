@@ -94,12 +94,12 @@
   <dialog id="settingsDialog">
     <form id="settingsForm" method="dialog">
       <h2>模型连接设置</h2>
-      <p class="muted">Endpoint、模型名、超时和远端开关会同步到浏览器缓存；API Key 只保存在服务端本地数据目录中，不会写入浏览器缓存或回传明文。</p>
+      <p class="muted">Endpoint、模型名、超时和最大输出 tokens 保存在浏览器缓存；API Key 只保存在当前标签页，随每次请求发送给服务端，不落盘、不写日志、不回传。远端调用需服务端启用 LABEL_MODEL_REMOTE_ENABLED=true。</p>
       <label>Endpoint<input id="settingEndpoint" type="url" placeholder="https://.../v1/chat/completions" required></label>
       <label>模型名称<input id="settingModel" type="text" placeholder="your-vision-model"></label>
       <label>超时（秒）<input id="settingTimeout" type="number" min="5" max="3600" step="1"></label>
-      <label>API Key<input id="settingApiKey" type="password" autocomplete="new-password" placeholder="留空表示不修改现有密钥"></label>
-      <label class="inline"><input id="settingRemote" type="checkbox">允许发送图片到该远端模型</label>
+      <label>最大输出 tokens<input id="settingMaxOutputTokens" type="number" min="256" max="200000" step="1000" title="推理模型建议 32000；返回内容被截断时调大"></label>
+      <label>API Key<input id="settingApiKey" type="password" autocomplete="off" spellcheck="false" placeholder="仅保存在当前浏览器标签页"></label>
       <div class="notice" id="settingKeyState"></div>
       <div class="button-row">
         <button type="submit" id="settingsSaveButton" class="primary">保存</button>

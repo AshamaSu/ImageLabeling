@@ -11,7 +11,7 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .proposal-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .proposal-reason{margin:6px 0;color:#46505e;font-size:12px}
 .badge{background:#e0f2fe;color:#075985;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:600}
-.error-banner{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);max-width:680px;width:calc(100% - 40px);background:#fff4f2;border:1px solid #fda29b;border-radius:10px;padding:12px 14px;box-shadow:0 12px 32px rgba(16,24,40,.18);z-index:20;font-size:13px;color:#7a271a}
+.error-banner{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);max-width:680px;width:calc(100% - 40px);background:#fff4f2;border:1px solid #fda29b;border-radius:10px;padding:12px 14px;box-shadow:0 12px 32px rgba(16,24,40,.18);z-index:20;font-size:13px;color:#7a271a;word-break:break-word}
 .error-banner.hidden{display:none}
 .error-banner button{margin-top:8px}
 dialog{border:1px solid var(--border);border-radius:12px;padding:18px 20px;width:min(560px,calc(100% - 40px));box-shadow:0 24px 60px rgba(16,24,40,.28)}

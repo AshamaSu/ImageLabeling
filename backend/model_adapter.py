@@ -49,6 +49,7 @@ def strict_json(raw: str) -> dict:
 
 DEFAULT_COMPLETIONS_URL = ""
 DEFAULT_MODEL = ""
+DEFAULT_MAX_OUTPUT_TOKENS = 32000
 
 
 class ModelAdapter:
@@ -58,19 +59,20 @@ class ModelAdapter:
                 "endpoint": os.environ.get("LABEL_MODEL_URL") or "",
                 "model": os.environ.get("LABEL_MODEL_NAME") or "",
                 "timeoutSeconds": int(os.environ.get("LABEL_MODEL_TIMEOUT_SECONDS", "180")),
+                "maxOutputTokens": int(os.environ.get("LABEL_MODEL_MAX_OUTPUT_TOKENS", str(DEFAULT_MAX_OUTPUT_TOKENS))),
                 "remoteEnabled": os.environ.get("LABEL_MODEL_REMOTE_ENABLED", "false").lower() in ("1", "true", "yes"),
-                "apiKey": os.environ.get("LABEL_MODEL_API_KEY") or "",
             }
         configured_url = str(config.get("endpoint") or "").strip().rstrip("/")
         self.completions_url = (configured_url if configured_url.endswith("/chat/completions") else configured_url + "/chat/completions") if configured_url else ""
         self.model = str(config.get("model") or "").strip()
         self.api_key = str(config.get("apiKey") or "").strip()
         self.timeout = int(config.get("timeoutSeconds") or 180)
+        self.max_output_tokens = int(config.get("maxOutputTokens") or DEFAULT_MAX_OUTPUT_TOKENS)
         self.remote_enabled = bool(config.get("remoteEnabled"))
 
     def status(self) -> dict:
         host = urllib.parse.urlparse(self.completions_url).hostname
-        return {"configured": bool(self.completions_url and self.model and self.api_key), "model": self.model, "endpointHost": host, "remoteEnabled": self.remote_enabled}
+        return {"configured": bool(self.completions_url and self.model), "model": self.model, "endpointHost": host, "remoteEnabled": self.remote_enabled, "apiKeyRequired": True}
 
     def ping(self) -> dict:
         if not self.completions_url or not self.model or not self.api_key:
@@ -130,7 +132,7 @@ Non-box results: {"status":"not_visible|needs_review","label":"...","reason":"..
             raise ModelError("remoteConsent must be true")
         body = {
             "model": self.model,
-            "max_tokens": 5000,
+            "max_tokens": self.max_output_tokens,
             "messages": [{"role": "user", "content": [
                 {"type": "text", "text": self._prompt(mode, document, instruction)},
                 {"type": "image_url", "image_url": {"url": self._image_data_url(image_path)}},
@@ -142,17 +144,62 @@ Non-box results: {"status":"not_visible|needs_review","label":"...","reason":"..
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 payload = json.load(response)
-            content = payload["choices"][0]["message"]["content"]
         except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, socket.timeout, KeyError, ValueError) as exc:
             raise ModelError(f"model request failed: {self._safe_error(exc)}") from exc
-        parsed = strict_json(content)
+        try:
+            choice = payload["choices"][0]
+            finish_reason = choice.get("finish_reason")
+            content = choice["message"].get("content")
+        except (KeyError, IndexError, TypeError, AttributeError) as exc:
+            raise ModelError("model response is missing choices[0].message.content") from exc
+        if not isinstance(content, str) or not content.strip():
+            usage = payload.get("usage") if isinstance(payload, dict) else None
+            usage = usage if isinstance(usage, dict) else {}
+            details = usage.get("completion_tokens_details") if isinstance(usage.get("completion_tokens_details"), dict) else {}
+            raise ModelError(
+                "model returned no text content"
+                f" (finish_reason={finish_reason}, completion_tokens={usage.get('completion_tokens')}, "
+                f"reasoning_tokens={details.get('reasoning_tokens')}); "
+                f"current max output tokens is {self.max_output_tokens}; increase it in model settings and retry"
+            )
+        try:
+            parsed = strict_json(content)
+        except ModelError as exc:
+            if finish_reason == "length":
+                raise ModelError(f"{exc} (finish_reason=length; the response was cut off by the {self.max_output_tokens}-token output limit)") from exc
+            raise
         return self._proposal(document, parsed, mode)
 
     @staticmethod
     def _safe_error(exc: Exception) -> str:
         if isinstance(exc, urllib.error.HTTPError):
-            return f"HTTP {exc.code}"
+            detail = ModelAdapter._http_error_detail(exc)
+            return f"HTTP {exc.code}" + (f": {detail}" if detail else "")
         return type(exc).__name__ + (f": {exc.reason}" if isinstance(exc, urllib.error.URLError) else "")
+
+    @staticmethod
+    def _http_error_detail(exc: urllib.error.HTTPError) -> str:
+        try:
+            raw = exc.read(8192)
+        except Exception:
+            return ""
+        text = raw.decode("utf-8", "replace").strip() if raw else ""
+        if not text:
+            return ""
+        try:
+            payload = json.loads(text)
+        except Exception:
+            payload = None
+        if isinstance(payload, dict):
+            error = payload.get("error")
+            if isinstance(error, dict):
+                text = str(error.get("message") or error.get("detail") or error.get("code") or "")
+            elif isinstance(error, str):
+                text = error
+            else:
+                text = str(payload.get("message") or payload.get("detail") or "")
+        text = " ".join(text.split())
+        return text[:500] + ("..." if len(text) > 500 else "")
 
     def _proposal(self, document: dict, response: dict, mode: str) -> dict:
         operations = response.get("operations")

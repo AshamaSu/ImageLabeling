@@ -1,12 +1,32 @@
+import io
 import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
+from urllib.error import HTTPError
 
-from backend.model_adapter import DEFAULT_COMPLETIONS_URL, DEFAULT_MODEL, ModelAdapter, ModelError, strict_json
+from PIL import Image
+
+from backend.model_adapter import DEFAULT_COMPLETIONS_URL, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_MODEL, ModelAdapter, ModelError, strict_json
 from backend.layers import sync_layers
 from backend.models import new_document
 from backend.operations import apply_operations
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self._body = json.dumps(payload).encode('utf-8')
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, *args):
+        return self._body
 
 
 class ModelOperationsTest(unittest.TestCase):
@@ -22,10 +42,11 @@ class ModelOperationsTest(unittest.TestCase):
         self.assertEqual(DEFAULT_COMPLETIONS_URL, '')
         self.assertEqual(adapter.model, '')
         self.assertEqual(adapter.completions_url, '')
+        self.assertEqual(adapter.max_output_tokens, DEFAULT_MAX_OUTPUT_TOKENS)
         self.assertFalse(adapter.remote_enabled)
         self.assertFalse(adapter.status()['configured'])
 
-    def test_neutral_environment_configuration(self):
+    def test_environment_never_supplies_an_api_key(self):
         values = {
             'LABEL_MODEL_URL': 'https://model.example.com/v1/chat/completions',
             'LABEL_MODEL_NAME': 'vision-test',
@@ -34,7 +55,18 @@ class ModelOperationsTest(unittest.TestCase):
         with mock.patch.dict(os.environ, values, clear=True):
             adapter = ModelAdapter()
         self.assertTrue(adapter.status()['configured'])
+        self.assertTrue(adapter.status()['apiKeyRequired'])
+        self.assertEqual(adapter.api_key, '')
+
+    def test_explicit_configuration_carries_the_api_key(self):
+        adapter = ModelAdapter({
+            'endpoint': 'https://model.example.com/v1',
+            'model': 'vision-test',
+            'apiKey': 'secret',
+            'remoteEnabled': True,
+        })
         self.assertEqual(adapter.api_key, 'secret')
+        self.assertEqual(adapter.completions_url, 'https://model.example.com/v1/chat/completions')
 
     def test_full_url_is_not_duplicated(self):
         endpoint = 'https://model.example.com/v1/chat/completions'
@@ -51,6 +83,83 @@ class ModelOperationsTest(unittest.TestCase):
         })
         with self.assertRaisesRegex(ModelError, 'disabled'):
             adapter.ping()
+
+    def test_http_error_includes_provider_message(self):
+        error = HTTPError('https://api.example.com/v1/chat/completions', 400, 'Bad Request', {}, io.BytesIO(b'{"error":{"message":"The supported API model names are deepseek-flash","type":"invalid_request_error"}}'))
+        self.assertEqual(ModelAdapter._safe_error(error), 'HTTP 400: The supported API model names are deepseek-flash')
+
+    def test_http_error_without_body_keeps_status(self):
+        error = HTTPError('https://api.example.com/v1/chat/completions', 502, 'Bad Gateway', {}, io.BytesIO(b''))
+        self.assertEqual(ModelAdapter._safe_error(error), 'HTTP 502')
+
+    def test_http_error_plain_text_is_normalized_and_truncated(self):
+        error = HTTPError('https://api.example.com/v1/chat/completions', 502, 'Bad Gateway', {}, io.BytesIO(b'<html>\n  <body>bad   gateway</body>\n</html>'))
+        self.assertEqual(ModelAdapter._safe_error(error), 'HTTP 502: <html> <body>bad gateway</body> </html>')
+        long_error = HTTPError('https://api.example.com/v1/chat/completions', 400, 'Bad Request', {}, io.BytesIO(b'x' * 600))
+        self.assertEqual(ModelAdapter._safe_error(long_error), 'HTTP 400: ' + 'x' * 500 + '...')
+
+    def test_ping_surfaces_upstream_error(self):
+        adapter = ModelAdapter({
+            'endpoint': 'https://api.example.com/v1/chat/completions',
+            'model': 'DeepSeek-V4.1-Flash',
+            'apiKey': 'secret',
+            'remoteEnabled': True,
+        })
+        error = HTTPError(adapter.completions_url, 400, 'Bad Request', {}, io.BytesIO(b'{"error":{"message":"The supported API model names are deepseek-flash, deepseek-v4-pro"}}'))
+        with mock.patch('backend.model_adapter.urllib.request.urlopen', side_effect=error):
+            with self.assertRaisesRegex(ModelError, 'supported API model names are deepseek-flash'):
+                adapter.ping()
+
+    def test_request_uses_configured_max_output_tokens(self):
+        adapter = ModelAdapter({
+            'endpoint': 'https://api.example.com/v1/chat/completions',
+            'model': 'vision-test',
+            'apiKey': 'secret',
+            'remoteEnabled': True,
+            'maxOutputTokens': 64000,
+        })
+        payload = {'choices': [{'message': {'content': '{"operations":[]}'}, 'finish_reason': 'stop'}]}
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / 'image.png'
+            Image.new('RGB', (8, 8), 'white').save(image)
+            with mock.patch('backend.model_adapter.urllib.request.urlopen', return_value=FakeResponse(payload)) as urlopen:
+                proposal = adapter.request(image, self.document, 'initial', '', True)
+        body = json.loads(urlopen.call_args.args[0].data)
+        self.assertEqual(body['max_tokens'], 64000)
+        self.assertEqual(proposal['operations'], [])
+
+    def test_request_reports_truncated_reasoning(self):
+        adapter = ModelAdapter({
+            'endpoint': 'https://api.example.com/v1/chat/completions',
+            'model': 'vision-test',
+            'apiKey': 'secret',
+            'remoteEnabled': True,
+        })
+        payload = {
+            'choices': [{'message': {'content': ''}, 'finish_reason': 'length'}],
+            'usage': {'completion_tokens': 5000, 'completion_tokens_details': {'reasoning_tokens': 5000}},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / 'image.png'
+            Image.new('RGB', (8, 8), 'white').save(image)
+            with mock.patch('backend.model_adapter.urllib.request.urlopen', return_value=FakeResponse(payload)):
+                with self.assertRaisesRegex(ModelError, 'no text content.*reasoning_tokens=5000.*max output tokens is 32000'):
+                    adapter.request(image, self.document, 'initial', '', True)
+
+    def test_request_reports_truncated_json(self):
+        adapter = ModelAdapter({
+            'endpoint': 'https://api.example.com/v1/chat/completions',
+            'model': 'vision-test',
+            'apiKey': 'secret',
+            'remoteEnabled': True,
+        })
+        payload = {'choices': [{'message': {'content': '{"operations":['}, 'finish_reason': 'length'}]}
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / 'image.png'
+            Image.new('RGB', (8, 8), 'white').save(image)
+            with mock.patch('backend.model_adapter.urllib.request.urlopen', return_value=FakeResponse(payload)):
+                with self.assertRaisesRegex(ModelError, 'invalid JSON.*finish_reason=length.*32000-token'):
+                    adapter.request(image, self.document, 'initial', '', True)
 
     def test_strict_json(self):
         self.assertEqual(strict_json('{"operations":[]}'), {'operations': []})
