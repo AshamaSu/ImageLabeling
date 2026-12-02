@@ -1,0 +1,10 @@
+{
+  "expected": [
+    {"category": "scene", "count": 1, "required": true},
+    {"category": "character", "count": 3, "required": true},
+    {"category": "head", "parent": "C1", "count": 1, "visibilityPolicy": "visible_only"},
+    {"category": "hand", "parent": "C1", "count": 2, "visibilityPolicy": "occluded_optional"},
+    {"category": "clothing", "parent": "C1", "roles": ["upper", "lower"]},
+    {"category": "other", "type": "PHONE", "count": 1, "manualConfirmation": true}
+  ]
+}

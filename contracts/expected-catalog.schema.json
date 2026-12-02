@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "expected-catalog.schema.json",
+  "type": "object",
+  "required": ["expected"],
+  "additionalProperties": false,
+  "properties": {
+    "expected": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["category"],
+        "properties": {
+          "category": {"enum": ["scene", "character", "head", "hand", "clothing", "shoe", "other"]},
+          "count": {"type": "integer", "minimum": 0},
+          "parent": {"type": "string", "pattern": "^C[1-9][0-9]*$"},
+          "roles": {"type": "array", "items": {"type": "string"}},
+          "type": {"type": "string", "pattern": "^[A-Z][A-Z0-9-]*$"},
+          "required": {"type": "boolean"},
+          "visibilityPolicy": {"enum": ["visible_only", "occluded_optional", "required_review"]},
+          "manualConfirmation": {"type": "boolean"},
+          "note": {"type": "string"}
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

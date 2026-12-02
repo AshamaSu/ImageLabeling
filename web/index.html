@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ImageLabeling · 多图层多模态标注</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header>
+    <strong>ImageLabeling</strong>
+    <label class="button">打开图片<input id="imageInput" type="file" accept="image/png,image/jpeg" hidden></label>
+    <button id="catalogButton">检测清单</button>
+    <label class="button">导入 XML<input id="xmlInput" type="file" accept=".xml,application/xml,text/xml" hidden></label>
+    <button id="saveButton" disabled>保存 XML</button>
+    <button id="downloadXmlButton" disabled>下载 XML</button>
+    <button id="exportButton" disabled>导出可见层 PNG</button>
+    <button id="undoButton" disabled>撤销</button>
+    <button id="redoButton" disabled>重做</button>
+    <button id="modelSettingsButton">模型设置</button>
+    <span id="saveState" class="muted">未打开图片</span>
+  </header>
+  <main>
+    <aside class="left-panel">
+      <section>
+        <div class="section-title"><span>图层</span><button id="addLayerButton" title="新建图层">+</button></div>
+        <div id="layerList"></div>
+      </section>
+      <section>
+        <div class="section-title"><span>对象 <small id="objectScope" class="muted"></small></span><select id="categoryFilter"><option value="">全部类别</option></select></div>
+        <div id="objectList"></div>
+      </section>
+    </aside>
+    <section class="workspace">
+      <nav class="canvas-toolbar">
+        <button data-tool="select" class="active">选择</button>
+        <button data-tool="draw">绘框</button>
+        <button data-tool="pan">平移</button>
+        <button id="fitButton">适配</button>
+        <button id="oneToOneButton">1:1</button>
+        <span id="zoomLabel">100%</span>
+      </nav>
+      <div id="canvasHost"><canvas id="canvas" tabindex="0"></canvas><div id="emptyHint">打开 PNG/JPEG 开始标注</div></div>
+    </section>
+    <aside class="right-panel">
+      <div class="tabs"><button data-tab="properties" class="active">属性</button><button data-tab="model">模型/对话</button><button data-tab="validation">校验</button></div>
+      <section id="propertiesTab" class="tab-content">
+        <form id="objectForm">
+          <label>Label<input id="objectLabel" autocomplete="off"></label>
+          <label>Category<select id="objectCategory"></select></label>
+          <label>Parent<select id="objectParent"><option value="">无</option></select></label>
+          <label>Layer<input id="objectLayer" disabled title="图层按对象类别与 Other 类型自动生成，修改类别即可换层"></label>
+          <div class="bbox-grid"><label>X1<input id="bboxX1" type="number"></label><label>Y1<input id="bboxY1" type="number"></label><label>X2<input id="bboxX2" type="number"></label><label>Y2<input id="bboxY2" type="number"></label></div>
+          <label>备注<textarea id="objectNote" rows="3"></textarea></label>
+          <label class="inline"><input id="objectLocked" type="checkbox">锁定对象</label>
+          <div class="button-row">
+            <button type="submit">应用属性</button>
+            <button id="objectUndoButton" type="button" title="撤销上一步编辑">撤销上一步</button>
+            <button id="objectRedoButton" type="button" title="重做">重做</button>
+          </div>
+          <div class="button-row">
+            <button id="duplicateButton" type="button">复制</button>
+            <button id="deleteButton" class="danger" type="button">删除</button>
+          </div>
+        </form>
+        <p id="selectionHint" class="muted">请选择一个对象。</p>
+      </section>
+      <section id="modelTab" class="tab-content hidden">
+        <div id="modelStatus" class="notice"></div>
+        <button id="initialModelButton" disabled>生成初始标注建议</button>
+        <label>对话修改<textarea id="chatInstruction" rows="4" placeholder="把 H1@C1 扩大到包含全部头发"></textarea></label>
+        <button id="chatModelButton" disabled>生成修改建议</button>
+        <div class="notice">点击生成建议即表示同意将当前图片、检测清单和当前标注发送到上方已配置模型。模型结果默认隐藏，需逐项查看后再确认。</div>
+        <div id="proposalToolbar" class="proposal-toolbar hidden"><button id="proposalToggleButton" type="button">显示建议</button><span id="proposalProgress" class="muted"></span></div>
+        <div id="proposalList"></div>
+      </section>
+      <section id="validationTab" class="tab-content hidden"><button id="validateButton" disabled>运行校验</button><div id="validationList"></div></section>
+    </aside>
+  </main>
+  <footer><span id="imageInfo">—</span><span id="cursorInfo">x: — y: —</span><span id="bboxInfo">bbox: —</span><span id="validationState">未校验</span></footer>
+  <dialog id="catalogDialog">
+    <div class="dialog-body">
+      <h2>检测清单</h2>
+      <p class="muted">检测清单决定模型要发现哪些对象类别、数量和父子关系。打开图片时会自动使用当前检测系列，也可以在下方下载模板或导入新的 XML 清单。</p>
+      <div class="catalog-card">
+        <div class="catalog-card-head"><strong>当前检测系列（默认）</strong><span class="badge">默认</span></div>
+        <p class="muted">Scene、Character、Head、Hand、Clothing、Shoe，以及具体的 Other 类型；自动发现所有可见实例。</p>
+        <div id="catalogChips" class="catalog-chips"></div>
+        <button type="button" id="catalogUseDefault">使用当前检测系列</button>
+      </div>
+      <div class="button-row">
+        <button type="button" id="catalogDownloadTemplate">下载 XML 模板</button>
+        <label class="button">导入新 XML<input id="catalogXmlInput" type="file" accept=".xml,application/xml,text/xml" hidden></label>
+      </div>
+      <div id="catalogStatus" class="notice"></div>
+      <div class="button-row"><button type="button" id="catalogCloseButton">关闭</button></div>
+    </div>
+  </dialog>
+  <dialog id="settingsDialog">
+    <form id="settingsForm" method="dialog">
+      <h2>模型连接设置</h2>
+      <p class="muted">Endpoint、模型名、超时和远端开关会同步到浏览器缓存；API Key 只保存在服务端本地数据目录中，不会写入浏览器缓存或回传明文。</p>
+      <label>Endpoint<input id="settingEndpoint" type="url" placeholder="https://.../v1/chat/completions" required></label>
+      <label>模型名称<input id="settingModel" type="text" placeholder="your-vision-model"></label>
+      <label>超时（秒）<input id="settingTimeout" type="number" min="5" max="3600" step="1"></label>
+      <label>API Key<input id="settingApiKey" type="password" autocomplete="new-password" placeholder="留空表示不修改现有密钥"></label>
+      <label class="inline"><input id="settingRemote" type="checkbox">允许发送图片到该远端模型</label>
+      <div class="notice" id="settingKeyState"></div>
+      <div class="button-row">
+        <button type="submit" id="settingsSaveButton" class="primary">保存</button>
+        <button type="button" id="settingsTestButton">测试连接</button>
+        <button type="button" id="settingsClearKeyButton" class="danger">清除密钥</button>
+        <button type="button" id="settingsCloseButton">关闭</button>
+      </div>
+      <div id="settingsMessage" class="notice hidden"></div>
+    </form>
+  </dialog>
+  <div id="errorBanner" class="error-banner hidden"><strong id="errorTitle">操作失败</strong><div id="errorBody"></div><button id="errorClose" type="button">关闭</button></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

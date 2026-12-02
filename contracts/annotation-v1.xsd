@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="annotation">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="image" minOccurs="1" maxOccurs="1"/>
+        <xs:element name="objectCatalog" minOccurs="1" maxOccurs="1"/>
+        <xs:element name="expectedCatalog" minOccurs="1" maxOccurs="1"/>
+        <xs:element name="layers" minOccurs="1" maxOccurs="1"/>
+        <xs:element name="objects" minOccurs="1" maxOccurs="1"/>
+        <xs:element name="history" minOccurs="1" maxOccurs="1"/>
+        <xs:element name="extensions" minOccurs="1" maxOccurs="1"/>
+      </xs:sequence>
+      <xs:attribute name="version" type="xs:string" use="required"/>
+      <xs:attribute name="revision" type="xs:nonNegativeInteger" use="required"/>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>

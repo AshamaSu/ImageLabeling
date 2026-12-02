@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<objectCatalog version="1.0" mode="discover-visible">
+  <expected id="default-scene" category="scene" minimum="1" required="true" visibilityPolicy="visible_only" note="标注每个独立可见插画场景。" />
+  <expected id="default-character" category="character" minimum="0" discoverAll="true" required="false" visibilityPolicy="visible_only" note="标注所有可见人物；不得因未预先知道人数而省略。" />
+  <expected id="default-head" category="head" minimum="0" discoverAll="true" perCharacter="true" required="false" visibilityPolicy="visible_only" note="每个可见人物标注完整头部，包含头发。" />
+  <expected id="default-hand" category="hand" minimum="0" discoverAll="true" perCharacter="true" required="false" visibilityPolicy="visible_only" note="标注每只可可靠辨认的手掌和手指。" />
+  <expected id="default-clothing" category="clothing" minimum="0" discoverAll="true" perCharacter="true" required="false" visibilityPolicy="visible_only" roles="upper,lower,additional" note="按人物和独立服装角色标注可见服装。" />
+  <expected id="default-shoe" category="shoe" minimum="0" discoverAll="true" perCharacter="true" required="false" visibilityPolicy="visible_only" note="左右鞋清晰可分时分别标注。" />
+  <expected id="default-other" category="other" minimum="0" discoverAll="true" required="false" visibilityPolicy="visible_only" allowAnyType="true" note="标注清晰、独立、被交互或对画面有意义的对象，并使用具体大写英文 objectType。" />
+</objectCatalog>
