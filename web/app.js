@@ -162,6 +162,17 @@ function renderInspector() {
   $('#objectLocked').checked = !!item.locked;
 }
 
+function removeProposalOperations(operations) {
+  const proposal = store.proposal;
+  if (!proposal) return;
+  const current = proposal.operations[store.proposalPick];
+  const oldPick = store.proposalPick;
+  proposal.operations = proposal.operations.filter(candidate => !operations.includes(candidate));
+  if (!proposal.operations.length) store.proposalPick = -1;
+  else if (current && proposal.operations.includes(current)) store.proposalPick = proposal.operations.indexOf(current);
+  else store.proposalPick = Math.min(Math.max(oldPick, 0), proposal.operations.length - 1);
+}
+
 function renderProposal() {
   const root = $('#proposalList');
   const toolbar = $('#proposalToolbar');
@@ -177,12 +188,13 @@ function renderProposal() {
     return;
   }
   const total = proposal.operations.length;
-  const seen = proposal.operations.filter(operation => store.isProposalSeen(operation)).length;
+  const visible = proposal.operations.filter(operation => store.isProposalVisible(operation)).length;
   toolbar.classList.remove('hidden');
   const toggle = $('#proposalToggleButton');
-  toggle.textContent = store.proposalVisible ? `隐藏建议 (${total})` : `显示建议 (${total})`;
+  const allVisible = total > 0 && visible === total;
+  toggle.textContent = allVisible ? `隐藏建议 (${total})` : `显示建议 (${total})`;
   toggle.disabled = total === 0;
-  $('#proposalProgress').textContent = total ? `已查看 ${seen}/${total}，逐项查看后可确认` : '';
+  $('#proposalProgress').textContent = total ? `Canvas 已显示 ${visible}/${total} 个建议框` : '';
   if (!total) {
     root.innerHTML = '<div class="notice">没有待确认的合法建议。</div>';
     for (const rejected of proposal.rejected || []) {
@@ -193,49 +205,39 @@ function renderProposal() {
     }
     return;
   }
-  if (!store.proposalVisible) {
-    root.innerHTML = `<div class="notice">${total} 项建议已隐藏，点击“显示建议”查看。</div>`;
-    return;
-  }
   const header = document.createElement('div');
   header.className = 'proposal-head';
-  header.innerHTML = `<strong>待确认建议 ${total} 项</strong><span class="muted">画布中虚线框为预览，点击框或卡片可定位</span>`;
+  header.innerHTML = `<strong>待确认建议 ${total} 项</strong><span class="muted">清单始终显示；全局按钮控制全部框，卡片首按钮控制单框</span>`;
   root.append(header);
   const all = document.createElement('button');
   all.className = 'primary';
-  all.textContent = seen < total ? `接受全部（先逐项查看 ${seen}/${total}）` : '接受全部合法建议';
-  all.disabled = seen < total;
-  all.onclick = () => acceptProposal(proposal.operations);
+  all.textContent = '接受全部合法建议';
+  all.onclick = () => acceptProposal([...proposal.operations]);
   root.append(all);
   proposal.operations.forEach((operation, index) => {
     const card = document.createElement('div');
-    const reviewed = store.isProposalSeen(operation);
-    card.className = 'proposal' + (store.proposalPick === index ? ' picked' : '') + (reviewed ? '' : ' unseen');
+    const boxVisible = store.isProposalVisible(operation);
+    card.className = 'proposal' + (store.proposalPick === index ? ' picked' : '');
     const target = operation.op === 'add' ? operation.object : store.document.objects.find(item => item.id === operation.objectId);
     const kind = {add: '新增', update: '调整框', delete: '删除', relabel: '改标签', move_layer: '换图层'}[operation.op] || operation.op;
     const confidence = operation.confidence != null ? ` · 置信度 ${(operation.confidence * 100).toFixed(0)}%` : '';
-    const actions = reviewed
-      ? '<button type="button" data-accept>接受</button><button type="button" data-reject>拒绝</button>'
-      : '<button type="button" data-view class="primary">查看</button><button type="button" data-reject>拒绝</button>';
-    card.innerHTML = `<div class="proposal-title"><span class="badge">${kind}</span><strong>${escapeHtml(target?.label || operation.objectId || '')}</strong><small class="muted">${escapeHtml(target?.category || '')}${confidence}</small>${reviewed ? '' : '<span class="badge warn">未查看</span>'}</div><p class="proposal-reason">${escapeHtml(operation.reason || '')}</p><div class="button-row">${actions}</div>`;
-    const markSeen = () => {
-      store.markProposalSeen(operation);
+    card.innerHTML = `<div class="proposal-title"><span class="badge">${kind}</span><strong>${escapeHtml(target?.label || operation.objectId || '')}</strong><small class="muted">${escapeHtml(target?.category || '')}${confidence}</small></div><p class="proposal-reason">${escapeHtml(operation.reason || '')}</p><div class="button-row"><button type="button" data-toggle>${boxVisible ? '隐藏' : '查看'}</button><button type="button" data-accept>接受</button><button type="button" data-reject>拒绝</button></div>`;
+    card.querySelector('[data-toggle]').onclick = () => {
+      store.setProposalVisible(operation, !boxVisible);
       store.proposalPick = index;
-      if (target?.id) canvas.focusObject(target.id);
+      if (!boxVisible && target?.id && operation.op !== 'add') canvas.focusObject(target.id);
       store.emit();
     };
-    card.querySelector('[data-view]')?.addEventListener('click', markSeen);
     card.onmouseenter = () => { store.proposalPick = index; canvas.render(); card.classList.add('hover'); };
     card.onmouseleave = () => card.classList.remove('hover');
     card.onclick = event => {
       if (event.target.closest('button')) return;
-      markSeen();
+      store.proposalPick = index;
+      if (target?.id && operation.op !== 'add') canvas.focusObject(target.id);
+      else store.emit();
     };
-    card.querySelector('[data-accept]')?.addEventListener('click', () => acceptProposal([operation]));
-    card.querySelector('[data-reject]').addEventListener('click', () => {
-      proposal.operations = proposal.operations.filter(candidate => candidate !== operation);
-      store.emit();
-    });
+    card.querySelector('[data-accept]').onclick = () => acceptProposal([operation]);
+    card.querySelector('[data-reject]').onclick = () => { removeProposalOperations([operation]); store.emit(); };
     root.append(card);
   });
   for (const rejected of proposal.rejected || []) {
@@ -251,8 +253,7 @@ function acceptProposal(operations) {
     const next = applyOperations(store.document, operations);
     syncLayers(next);
     store.transact('确认模型建议', document => Object.assign(document, next));
-    store.proposal.operations = store.proposal.operations.filter(candidate => !operations.includes(candidate));
-    store.proposalPick = 0;
+    removeProposalOperations(operations);
     store.emit();
     toast(`已接受 ${operations.length} 项建议，未保存`);
   } catch (error) { showError('接受建议失败', error.message); }
@@ -260,7 +261,9 @@ function acceptProposal(operations) {
 
 $('#proposalToggleButton').onclick = () => {
   if (!store.proposal) return;
-  store.proposalVisible = !store.proposalVisible;
+  const operations = store.proposal.operations;
+  const allVisible = operations.length > 0 && operations.every(operation => store.isProposalVisible(operation));
+  store.setAllProposalsVisible(!allVisible);
   switchTab('model');
   store.emit();
 };
@@ -506,7 +509,7 @@ async function callModel(mode) {
     store.setProposal(proposal);
     switchTab('model');
     store.emit();
-    toast(`收到 ${proposal.operations.length} 项建议，点击“显示建议”查看`);
+    toast(`收到 ${proposal.operations.length} 项待确认建议，可显示全部建议框或逐项查看`);
   } catch (error) { showError('模型请求失败', error.message); toast('模型请求失败', true); }
 }
 $('#initialModelButton').onclick = () => callModel('initial');

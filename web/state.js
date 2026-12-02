@@ -13,9 +13,9 @@ export class Store {
     this.redoStack = [];
     this.dirty = false;
     this.proposal = null;
-    this.proposalPick = 0;
+    this.proposalPick = -1;
     this.proposalVisible = false;
-    this.proposalSeen = new WeakSet();
+    this.proposalItemVisibility = new WeakMap();
     this.onChange = onChange;
   }
   load(projectId, document) {
@@ -27,19 +27,25 @@ export class Store {
     this.redoStack = [];
     this.dirty = false;
     this.proposal = null;
-    this.proposalPick = 0;
+    this.proposalPick = -1;
     this.proposalVisible = false;
-    this.proposalSeen = new WeakSet();
+    this.proposalItemVisibility = new WeakMap();
     this.emit();
   }
   setProposal(proposal) {
     this.proposal = proposal;
-    this.proposalPick = 0;
+    this.proposalPick = -1;
     this.proposalVisible = false;
-    this.proposalSeen = new WeakSet();
+    this.proposalItemVisibility = new WeakMap();
   }
-  markProposalSeen(operation) { this.proposalSeen.add(operation); }
-  isProposalSeen(operation) { return this.proposalSeen.has(operation); }
+  isProposalVisible(operation) {
+    return this.proposalItemVisibility.has(operation) ? this.proposalItemVisibility.get(operation) : this.proposalVisible;
+  }
+  setProposalVisible(operation, visible) { this.proposalItemVisibility.set(operation, !!visible); }
+  setAllProposalsVisible(visible) {
+    this.proposalVisible = !!visible;
+    this.proposalItemVisibility = new WeakMap();
+  }
   transact(summary, mutator) {
     if (!this.document) return;
     const before = clone(this.document);

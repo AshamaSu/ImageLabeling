@@ -9,7 +9,7 @@ Local, single-user, multi-layer bounding-box annotation tool. It supports fully 
 - Dynamic layers derived from detected categories and Other types
 - Canvas drawing, moving, resizing, zooming, panning, and keyboard adjustment
 - Object properties, parent relationships, notes, duplication, deletion, and undo/redo
-- Model suggestions hidden by default and reviewed individually before acceptance
+- Pending suggestions always listed, with global and per-item box visibility plus individual accept/reject actions
 - Validation for bounding boxes, labels, parents, layers, catalog expectations, and uniqueness
 - Atomic UTF-8 XML save/import/download and visible-layer PNG export
 
@@ -67,7 +67,7 @@ Remote model calls are disabled by default. Enabling them and clicking a generat
 1. Open an image. The default detection series discovers visible Scene, Character, Head, Hand, Clothing, Shoe, and typed Other objects.
 2. Use **Detection catalog** to keep the default series, download an XML template, or import a custom XML catalog.
 3. Draw and edit boxes manually, or optionally generate model suggestions.
-4. Model suggestions remain hidden until **Show suggestions** is selected. Review each suggestion before accepting it.
+4. The pending list appears immediately while suggestion boxes start hidden. Show all boxes and accept all, or inspect/hide and accept/reject each suggestion independently.
 5. Validate, save/download XML, or export visible layers as PNG.
 6. To resume, open the same source image and import its XML.
 

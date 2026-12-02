@@ -71,7 +71,7 @@ export class AnnotationCanvas {
 
   proposalItems() {
     const proposal = this.store.proposal;
-    if (!proposal || !this.store.proposalVisible || proposal.baseRevision !== this.store.document?.revision) return [];
+    if (!proposal || proposal.baseRevision !== this.store.document?.revision) return [];
     const byId = new Map(this.store.document.objects.map(item => [item.id, item]));
     return proposal.operations.map((operation, index) => {
       if (operation.op === 'add') {
@@ -82,7 +82,7 @@ export class AnnotationCanvas {
       if (!target) return null;
       if (operation.op === 'update') return {index, operation, kind: 'update', bbox: operation.patch.bbox, label: target.label};
       return {index, operation, kind: operation.op, bbox: target.bbox, label: target.label};
-    }).filter(Boolean);
+    }).filter(item => item && this.store.isProposalVisible(item.operation));
   }
 
   render() {

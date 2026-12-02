@@ -97,19 +97,20 @@ const script = `(async () => {
     : originalFetch(url, options);
 
   document.querySelector('#initialModelButton').click();
-  await waitFor(() => !document.querySelector('#proposalToolbar').classList.contains('hidden'), 'proposal toolbar');
-  const hiddenByDefault = document.querySelectorAll('.proposal').length === 0;
-  document.querySelector('#proposalToggleButton').click();
   await waitFor(() => document.querySelectorAll('.proposal').length === 3, 'proposal cards');
   const cards = document.querySelectorAll('.proposal').length;
-  const acceptAllBlocked = [...document.querySelectorAll('#proposalList > button')].find(item => item.textContent.includes('接受全部')).disabled;
-  while (document.querySelector('.proposal [data-view]')) document.querySelector('.proposal [data-view]').click();
-  await waitFor(() => document.querySelectorAll('.proposal .unseen').length === 0, 'all reviewed');
-  const canvas = document.querySelector('#canvas');
-  const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-  let opaque = 0;
-  for (let index = 3; index < pixels.length; index += 4) if (pixels[index] > 0) opaque += 1;
-  const overlayDrawn = opaque > 500;
+  const hiddenByDefault = window.imageLabeling.canvas.proposalItems().length === 0;
+  const threeButtons = [...document.querySelectorAll('.proposal')].every(card => card.querySelectorAll('.button-row button').length === 3);
+  const acceptAllEnabled = ![...document.querySelectorAll('#proposalList > button')].find(item => item.textContent.includes('接受全部')).disabled;
+  document.querySelector('.proposal [data-toggle]').click();
+  const singleVisible = window.imageLabeling.canvas.proposalItems().length === 1 && document.querySelector('.proposal [data-toggle]').textContent === '隐藏';
+  document.querySelector('.proposal [data-toggle]').click();
+  const singleHidden = window.imageLabeling.canvas.proposalItems().length === 0 && document.querySelector('.proposal [data-toggle]').textContent === '查看';
+  document.querySelector('#proposalToggleButton').click();
+  const allVisible = window.imageLabeling.canvas.proposalItems().length === 3 && document.querySelectorAll('.proposal').length === 3;
+  document.querySelector('#proposalToggleButton').click();
+  const allHiddenListStays = window.imageLabeling.canvas.proposalItems().length === 0 && document.querySelectorAll('.proposal').length === 3;
+  document.querySelector('#proposalToggleButton').click();
 
   [...document.querySelectorAll('#proposalList > button')].find(item => item.textContent.includes('接受全部')).click();
   await waitFor(() => document.querySelectorAll('.proposal').length === 0, 'accept all');
@@ -165,7 +166,7 @@ const script = `(async () => {
   document.querySelector('#catalogCloseButton').click();
 
   window.fetch = originalFetch;
-  return JSON.stringify({hiddenByDefault, acceptAllBlocked, cards, overlayDrawn, layerNames, filtered, scope, undoEnabled, restored, saveState: document.querySelector('#saveState').textContent, xmlStatus: xmlResponse.status, saved: xml.includes('<annotation'), catalogChips, catalogStatus, catalogClosed, importedCatalogChips, importedCatalogStatus, settingsEndpoint, settingsKeyBlank, settingsKeyState, cacheEndpoint: cached.endpoint || '', cacheModel: cached.model || '', cacheHasApiKey: Object.hasOwn(cached, 'apiKey'), settingsClosed});
+  return JSON.stringify({hiddenByDefault, threeButtons, acceptAllEnabled, singleVisible, singleHidden, allVisible, allHiddenListStays, cards, layerNames, filtered, scope, undoEnabled, restored, saveState: document.querySelector('#saveState').textContent, xmlStatus: xmlResponse.status, saved: xml.includes('<annotation'), catalogChips, catalogStatus, catalogClosed, importedCatalogChips, importedCatalogStatus, settingsEndpoint, settingsKeyBlank, settingsKeyState, cacheEndpoint: cached.endpoint || '', cacheModel: cached.model || '', cacheHasApiKey: Object.hasOwn(cached, 'apiKey'), settingsClosed});
 })()`;
 
 const result = await send('Runtime.evaluate', {expression: script, awaitPromise: true, returnByValue: true});
