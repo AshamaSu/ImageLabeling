@@ -9,21 +9,17 @@
 <body>
   <header>
     <strong>ImageLabeling</strong>
-    <label class="button">打开图片<input id="imageInput" type="file" accept="image/png,image/jpeg" hidden></label>
     <button id="catalogButton">检测清单</button>
-    <label class="button">导入 XML<input id="xmlInput" type="file" accept=".xml,application/xml,text/xml" hidden></label>
-    <button id="saveButton" disabled>保存 XML</button>
-    <button id="downloadXmlButton" disabled>下载 XML</button>
-    <button id="exportButton" disabled>导出可见层 PNG</button>
-    <button id="undoButton" disabled>撤销</button>
-    <button id="redoButton" disabled>重做</button>
+    <label class="button">导入图片<input id="imageInput" type="file" accept="image/png,image/jpeg" hidden></label>
+    <button id="exportXmlButton" disabled>导出标注XML</button>
+    <button id="exportButton" disabled>导出可见层PNG</button>
     <button id="modelSettingsButton">模型设置</button>
     <span id="saveState" class="muted">未打开图片</span>
   </header>
   <main>
     <aside class="left-panel">
       <section>
-        <div class="section-title"><span>图层</span><button id="addLayerButton" title="新建图层">+</button></div>
+        <div class="section-title"><span>图层</span><div class="layer-actions"><button id="hideAllLayersButton" type="button">全隐</button><button id="showAllLayersButton" type="button">全显</button><button id="addLayerButton" type="button" title="新建图层">+</button></div></div>
         <div id="layerList"></div>
       </section>
       <section>
@@ -38,7 +34,10 @@
         <button data-tool="pan">平移</button>
         <button id="fitButton">适配</button>
         <button id="oneToOneButton">1:1</button>
+        <button id="undoButton" disabled>撤销</button>
+        <button id="redoButton" disabled>重做</button>
         <span id="zoomLabel">100%</span>
+        <span id="canvasFileName" class="canvas-file-name" title="">—</span>
       </nav>
       <div id="canvasHost"><canvas id="canvas" tabindex="0"></canvas><div id="emptyHint">打开 PNG/JPEG 开始标注</div></div>
     </section>
@@ -53,11 +52,7 @@
           <div class="bbox-grid"><label>X1<input id="bboxX1" type="number"></label><label>Y1<input id="bboxY1" type="number"></label><label>X2<input id="bboxX2" type="number"></label><label>Y2<input id="bboxY2" type="number"></label></div>
           <label>备注<textarea id="objectNote" rows="3"></textarea></label>
           <label class="inline"><input id="objectLocked" type="checkbox">锁定对象</label>
-          <div class="button-row">
-            <button type="submit">应用属性</button>
-            <button id="objectUndoButton" type="button" title="撤销上一步编辑">撤销上一步</button>
-            <button id="objectRedoButton" type="button" title="重做">重做</button>
-          </div>
+          <div class="button-row"><button type="submit">应用属性</button></div>
           <div class="button-row">
             <button id="duplicateButton" type="button">复制</button>
             <button id="deleteButton" class="danger" type="button">删除</button>
@@ -74,7 +69,7 @@
         <div id="proposalToolbar" class="proposal-toolbar hidden"><button id="proposalToggleButton" type="button">显示建议</button><span id="proposalProgress" class="muted"></span></div>
         <div id="proposalList"></div>
       </section>
-      <section id="validationTab" class="tab-content hidden"><button id="validateButton" disabled>运行校验</button><div id="validationList"></div></section>
+      <section id="validationTab" class="tab-content hidden"><div class="button-row"><button id="validateButton" disabled>运行校验</button><label class="button">导入标注 XML<input id="xmlInput" type="file" accept=".xml,application/xml,text/xml" hidden></label></div><div id="validationList"></div></section>
     </aside>
   </main>
   <footer><span id="imageInfo">—</span><span id="cursorInfo">x: — y: —</span><span id="bboxInfo">bbox: —</span><span id="validationState">未校验</span></footer>

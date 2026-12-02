@@ -94,7 +94,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._file(path, "application/xml", True)
                 return self._payload(document_to_xml(STORE.read_snapshot(project_id)), "application/xml", self._xml_name(project_id))
             if len(parts) == 6 and parts[4] == "exports":
-                return self._file(STORE.export_path(project_id, parts[5]), "image/png", True)
+                return self._file(STORE.export_path(project_id, urllib.parse.unquote(parts[5])), "image/png", True)
         return self._static(path)
 
     def _post(self):
@@ -134,6 +134,8 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._json_body()
                 document = xml_to_document(body.get("xml", ""))
                 project = STORE.read_snapshot(project_id)
+                document["revision"] = project.get("revision", 0)
+                document["history"] = copy.deepcopy(project.get("history", []))
                 warnings = []
                 for key in ("width", "height", "sha256"):
                     if document.get("image", {}).get(key) != project.get("image", {}).get(key):
@@ -149,6 +151,10 @@ class Handler(BaseHTTPRequestHandler):
                 mode = body.get("mode", "visible")
                 if mode not in ("layer", "visible", "all"):
                     raise ApiError("invalid export mode")
+                validation = validation_result(document)
+                if not validation["valid"]:
+                    validation["error"] = "cannot export an invalid document"
+                    return self._json(validation, 422)
                 suffix = "-" + ("-".join(body.get("layerIds", [])) if mode == "layer" else mode)
                 filename = Path(document["image"]["fileName"]).stem + suffix + ".png"
                 output = STORE.export_path(project_id, filename)

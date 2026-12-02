@@ -1,6 +1,17 @@
 import {syncLayers} from './layers.js';
 
 const clone = value => structuredClone(value);
+const semantic = document => {
+  if (!document) return '';
+  const value = clone(document);
+  delete value.revision;
+  delete value.history;
+  return JSON.stringify(value);
+};
+const rebaseMetadata = (document, saved) => {
+  document.revision = saved.revision;
+  document.history = clone(saved.history || []);
+};
 
 export class Store {
   constructor(onChange) {
@@ -12,6 +23,7 @@ export class Store {
     this.undoStack = [];
     this.redoStack = [];
     this.dirty = false;
+    this.savedSemantic = '';
     this.proposal = null;
     this.proposalPick = -1;
     this.proposalVisible = false;
@@ -22,9 +34,10 @@ export class Store {
     this.projectId = projectId;
     this.document = syncLayers(clone(document));
     this.selected = [];
-    this.selectedLayer = this.document.layers?.[0]?.id || null;
+    this.selectedLayer = null;
     this.undoStack = [];
     this.redoStack = [];
+    this.savedSemantic = semantic(this.document);
     this.dirty = false;
     this.proposal = null;
     this.proposalPick = -1;
@@ -53,16 +66,18 @@ export class Store {
     this.undoStack.push({summary, before, after: clone(this.document)});
     if (this.undoStack.length > 100) this.undoStack.shift();
     this.redoStack = [];
-    this.dirty = true;
+    this.updateDirty();
     this.emit();
   }
+  updateDirty() { this.dirty = semantic(this.document) !== this.savedSemantic; }
+  markImported() { this.savedSemantic = ''; this.updateDirty(); this.emit(); }
   undo() {
     const tx = this.undoStack.pop();
     if (!tx) return false;
     this.redoStack.push(tx);
     this.document = clone(tx.before);
     this.selected = this.selected.filter(id => this.document.objects.some(o => o.id === id));
-    this.dirty = true;
+    this.updateDirty();
     this.emit();
     return true;
   }
@@ -71,13 +86,21 @@ export class Store {
     if (!tx) return false;
     this.undoStack.push(tx);
     this.document = clone(tx.after);
-    this.dirty = true;
+    this.updateDirty();
     this.emit();
     return true;
   }
   markSaved(document) {
-    this.document = clone(document);
-    this.dirty = false;
+    const saved = clone(document);
+    for (const stack of [this.undoStack, this.redoStack]) {
+      for (const transaction of stack) {
+        rebaseMetadata(transaction.before, saved);
+        rebaseMetadata(transaction.after, saved);
+      }
+    }
+    this.document = saved;
+    this.savedSemantic = semantic(saved);
+    this.updateDirty();
     this.proposal = null;
     this.emit();
   }

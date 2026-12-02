@@ -54,6 +54,7 @@ async function openImage(file) {
   try {
     hideError();
     const result = await api.createProject(file, pendingCatalog);
+    $('#categoryFilter').value = '';
     store.load(result.projectId, result.document);
     await canvas.loadImage(`/api/v1/projects/${result.projectId}/image`);
     $('#emptyHint').classList.add('hidden');
@@ -63,18 +64,18 @@ async function openImage(file) {
 
 function renderAll() {
   const ready = !!store.document;
-  for (const id of ['saveButton', 'exportButton', 'validateButton', 'initialModelButton', 'chatModelButton']) $('#' + id).disabled = !ready;
-  $('#downloadXmlButton').disabled = !ready;
+  for (const id of ['exportXmlButton', 'exportButton', 'validateButton', 'initialModelButton', 'chatModelButton']) $('#' + id).disabled = !ready;
   $('#undoButton').disabled = !store.undoStack.length;
   $('#redoButton').disabled = !store.redoStack.length;
-  $('#objectUndoButton').disabled = !store.undoStack.length;
-  $('#objectRedoButton').disabled = !store.redoStack.length;
   $('#saveState').textContent = ready ? (store.dirty ? '有未保存修改' : `已保存 revision ${store.document.revision}`) : '未打开图片';
   renderLayers();
   renderObjects();
   renderInspector();
   renderProposal();
   canvas.render();
+  const fileName = ready ? store.document.image.fileName : '—';
+  $('#canvasFileName').textContent = fileName;
+  $('#canvasFileName').title = ready ? fileName : '';
   if (ready) {
     $('#imageInfo').textContent = `${store.document.image.fileName} · ${store.document.image.width}×${store.document.image.height}`;
     const selected = store.selectedObject();
@@ -87,33 +88,36 @@ function renderAll() {
 function renderLayers() {
   const root = $('#layerList');
   root.innerHTML = '';
+  const layers = store.document?.layers || [];
+  $('#hideAllLayersButton').disabled = !layers.length || layers.every(layer => !layer.visible);
+  $('#showAllLayersButton').disabled = !layers.length || layers.every(layer => layer.visible);
   if (!store.document) return;
   const counts = new Map();
   for (const item of store.document.objects) if (item.active !== false) counts.set(item.layerRef, (counts.get(item.layerRef) || 0) + 1);
   if (store.selectedLayer && !store.layer(store.selectedLayer)) store.selectedLayer = null;
-  for (const layer of [...store.document.layers].sort((a, b) => a.order - b.order)) {
+  for (const layer of [...layers].sort((a, b) => a.order - b.order)) {
     const row = document.createElement('div');
     row.className = 'layer-row' + (store.selectedLayer === layer.id ? ' active-layer' : '');
     row.title = '点击筛选该图层对象，再次点击取消筛选';
-    row.innerHTML = `<input type="checkbox" ${layer.visible ? 'checked' : ''} title="可见"><button type="button" title="${layer.locked ? '解锁' : '锁定'}">${layer.locked ? '锁' : '开'}</button><span class="layer-name">${escapeHtml(layer.name)}</span><small class="muted">${counts.get(layer.id) || 0}</small><span class="swatch" style="background:${layer.color}"></span>`;
+    row.innerHTML = `<span class="swatch layer-color" style="background:${layer.color}"></span><input class="layer-visible" type="checkbox" ${layer.visible ? 'checked' : ''} title="可见"><button class="layer-lock" type="button" title="${layer.locked ? '解锁' : '锁定'}">${layer.locked ? '锁' : '开'}</button><input class="layer-rename" type="text" value="${escapeHtml(layer.name)}"><small class="muted layer-count">${counts.get(layer.id) || 0}</small>`;
     row.onclick = event => {
       if (event.target.closest('input,button')) return;
       store.selectLayer(store.selectedLayer === layer.id ? null : layer.id);
     };
-    const [visible, lock] = row.querySelectorAll('input,button');
+    const visible = row.querySelector('.layer-visible');
+    const lock = row.querySelector('.layer-lock');
+    const name = row.querySelector('.layer-rename');
     visible.onclick = event => event.stopPropagation();
-    visible.onchange = () => edit('切换图层可见', document => { document.layers.find(item => item.id === layer.id).visible = visible.checked; });
+    visible.onchange = () => {
+      if (!visible.checked && store.selectedLayer === layer.id) store.selectedLayer = null;
+      edit('切换图层可见', document => { document.layers.find(item => item.id === layer.id).visible = visible.checked; });
+    };
     lock.onclick = event => {
       event.stopPropagation();
       edit('切换图层锁定', document => { const target = document.layers.find(item => item.id === layer.id); target.locked = !target.locked; });
     };
-    const name = document.createElement('input');
-    name.type = 'text';
-    name.value = layer.name;
-    name.className = 'layer-rename';
     name.onclick = event => event.stopPropagation();
     name.onchange = () => edit('重命名图层', document => { document.layers.find(item => item.id === layer.id).name = name.value.trim() || layer.name; });
-    row.querySelector('.layer-name').replaceWith(name);
     root.append(row);
   }
 }
@@ -344,44 +348,46 @@ $('#xmlInput').onchange = async event => {
   if (!store.projectId) return toast('请先打开对应原图', true);
   try {
     const result = await api.importXml(store.projectId, await event.target.files[0].text());
+    $('#categoryFilter').value = '';
     store.load(store.projectId, result.document);
+    store.markImported();
     await canvas.loadImage(`/api/v1/projects/${store.projectId}/image`);
     showValidation(result.validation);
     toast('XML 已载入');
   } catch (error) { showError('导入 XML 失败', error.message); }
 };
-$('#saveButton').onclick = async () => {
+$('#exportXmlButton').onclick = async () => {
   try {
     hideError();
     syncLayers(store.document);
-    const result = await api.saveDocument(store.projectId, store.document);
+    const result = await api.saveDocument(store.projectId, store.document, 'Export annotation XML');
     store.markSaved(result.document);
     showValidation(result.validation);
-    toast(`XML 已保存 revision ${result.document.revision}`);
-  } catch (error) { saveError(error); }
-};
-$('#downloadXmlButton').onclick = async () => {
-  try {
-    hideError();
-    const response = await fetch(`/api/v1/projects/${store.projectId}/xml`);
-    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
-    const blob = await response.blob();
+    let blob;
+    try { blob = await api.downloadXml(store.projectId); }
+    catch (error) { showError('导出标注 XML 失败（下载阶段）', error.message, error.issues); return; }
     download(URL.createObjectURL(blob), `${store.document.image.fileName.replace(/\.[^.]+$/, '')}.xml`);
-    toast('XML 已下载');
-  } catch (error) { showError('下载 XML 失败', error.message); }
+    toast(`标注 XML 已导出 revision ${result.document.revision}`);
+  } catch (error) { saveError(error); }
 };
 $('#exportButton').onclick = async () => {
   try {
+    hideError();
     syncLayers(store.document);
     const result = await api.exportPng(store.projectId, store.document);
-    download(result.url);
-    toast('PNG 已导出');
-  } catch (error) { showError('导出 PNG 失败', error.message); }
+    const blob = await api.downloadFile(result.url);
+    download(URL.createObjectURL(blob), result.fileName);
+    toast('可见层 PNG 已导出');
+  } catch (error) {
+    if (error.issues?.length) { showError('导出可见层 PNG 失败', error.message, error.issues); switchTab('validation'); showValidation({valid: false, issues: error.issues}); }
+    else showError('导出可见层 PNG 失败', error.message);
+  }
 };
 $('#undoButton').onclick = () => store.undo();
-$('#redoButton').onclick = () => store.redo();
-$('#objectUndoButton').onclick = () => store.undo();
-$('#objectRedoButton').onclick = () => store.redo();
+$('#redoButton').onclick = () => {
+  const summary = store.redoStack.at(-1)?.summary || '上一步操作';
+  if (store.redoStack.length && confirm(`确认重做“${summary}”？`)) store.redo();
+};
 $('#errorClose').onclick = hideError;
 $('#fitButton').onclick = () => canvas.fit();
 $('#oneToOneButton').onclick = () => canvas.oneToOne();
@@ -467,6 +473,15 @@ $('#duplicateButton').onclick = () => {
     document.objects.push(copy);
     queueMicrotask(() => store.select([copy.id]));
   });
+};
+$('#hideAllLayersButton').onclick = () => {
+  if (!store.document || store.document.layers.every(layer => !layer.visible)) return;
+  store.selectedLayer = null;
+  edit('隐藏全部图层', document => document.layers.forEach(layer => { layer.visible = false; }));
+};
+$('#showAllLayersButton').onclick = () => {
+  if (!store.document || store.document.layers.every(layer => layer.visible)) return;
+  edit('显示全部图层', document => document.layers.forEach(layer => { layer.visible = true; }));
 };
 $('#addLayerButton').onclick = () => {
   if (!store.document) return;

@@ -66,6 +66,7 @@ await send('Page.navigate', {url: `${BASE}/?debug=1`});
 await sleep(1500);
 
 const script = `(async () => {
+  const assert = (condition, message) => { if (!condition) throw new Error('assertion failed: ' + message); };
   const waitFor = async (check, label, timeout = 15000) => {
     const start = Date.now();
     while (Date.now() - start < timeout) {
@@ -82,6 +83,10 @@ const script = `(async () => {
   input.files = transfer.files;
   input.dispatchEvent(new Event('change', {bubbles: true}));
   await waitFor(() => document.querySelector('#imageInfo').textContent.includes('×'), 'image loaded');
+  assert(window.imageLabeling.store.selectedLayer === null, 'new document must not preselect a layer');
+  assert(document.querySelector('#categoryFilter').value === '', 'new document must reset category filter');
+  assert(document.querySelector('#canvasFileName').textContent === 'probe.png', 'toolbar filename text');
+  assert(document.querySelector('#canvasFileName').title === 'probe.png', 'toolbar filename title');
 
   const revision = window.imageLabeling.store.document.revision;
   const box = (x1, y1, x2, y2) => ({space: 'pixel', format: 'xyxy', convention: 'half_open', x1, y1, x2, y2});
@@ -115,24 +120,71 @@ const script = `(async () => {
   [...document.querySelectorAll('#proposalList > button')].find(item => item.textContent.includes('接受全部')).click();
   await waitFor(() => document.querySelectorAll('.proposal').length === 0, 'accept all');
   const layerNames = [...document.querySelectorAll('#layerList input.layer-rename')].map(item => item.value);
+  assert(document.querySelectorAll('#objectList .object-row').length === 3, 'default object list must show every active object');
+  const firstLayerRow = document.querySelector('#layerList .layer-row');
+  assert([...firstLayerRow.children].map(item => ['layer-color','layer-visible','layer-lock','layer-rename','layer-count'].find(name => item.classList.contains(name))).join(',') === 'layer-color,layer-visible,layer-lock,layer-rename,layer-count', 'layer control order');
+  assert(getComputedStyle(firstLayerRow).gridTemplateColumns.split(' ').length === 5, 'layer row must use five grid columns');
+  const centers = [...firstLayerRow.children].map(item => { const rect = item.getBoundingClientRect(); return Math.round(rect.top + rect.height / 2); });
+  assert(Math.max(...centers) - Math.min(...centers) < 5, 'layer controls must stay on one row');
 
   const phoneRow = [...document.querySelectorAll('#layerList .layer-row')].find(row => (row.querySelector('input.layer-rename')?.value || '').includes('PHONE'));
   phoneRow.click();
   const filtered = document.querySelectorAll('#objectList .object-row').length;
   const scope = document.querySelector('#objectScope').textContent;
+  assert(filtered === 1 && scope.includes('PHONE'), 'layer selection must filter object list');
+  const phoneVisible = phoneRow.querySelector('.layer-visible');
+  phoneVisible.checked = false;
+  phoneVisible.dispatchEvent(new Event('change', {bubbles: true}));
+  await waitFor(() => window.imageLabeling.store.selectedLayer === null, 'clear hidden layer filter');
+  assert(document.querySelectorAll('#objectList .object-row').length === 3, 'hiding selected layer must restore complete object list');
+  const refreshedPhoneVisible = [...document.querySelectorAll('#layerList .layer-row')].find(row => (row.querySelector('input.layer-rename')?.value || '').includes('PHONE')).querySelector('.layer-visible');
+  refreshedPhoneVisible.checked = true;
+  refreshedPhoneVisible.dispatchEvent(new Event('change', {bubbles: true}));
+  assert(document.querySelectorAll('#objectList .object-row').length === 3, 'showing layer must keep complete object list');
+
+  const beforeHideUndo = window.imageLabeling.store.undoStack.length;
+  document.querySelector('#hideAllLayersButton').click();
+  assert(window.imageLabeling.store.document.layers.every(layer => !layer.visible), 'hide all layers');
+  assert(window.imageLabeling.store.undoStack.length === beforeHideUndo + 1, 'hide all must be one transaction');
+  window.imageLabeling.store.undo();
+  assert(window.imageLabeling.store.document.layers.every(layer => layer.visible), 'one undo must restore all visibility');
+  const beforeShowUndo = window.imageLabeling.store.undoStack.length;
+  document.querySelector('#hideAllLayersButton').click();
+  document.querySelector('#showAllLayersButton').click();
+  assert(window.imageLabeling.store.document.layers.every(layer => layer.visible), 'show all layers');
+  assert(window.imageLabeling.store.undoStack.length === beforeShowUndo + 2, 'hide and show all must each be one transaction');
+
   document.querySelector('#objectList .object-row').click();
   const before = document.querySelector('#bboxX1').value;
   const bbox = document.querySelector('#bboxX1');
   bbox.value = String(Number(before) + 5);
   bbox.dispatchEvent(new Event('change', {bubbles: true}));
-  const undoEnabled = !document.querySelector('#objectUndoButton').disabled;
-  document.querySelector('#objectUndoButton').click();
+  const undoEnabled = !document.querySelector('#undoButton').disabled;
+  document.querySelector('#undoButton').click();
   const restored = document.querySelector('#bboxX1').value === before;
+  assert(!document.querySelector('header #undoButton') && document.querySelector('.canvas-toolbar #undoButton'), 'undo must be in canvas toolbar');
+  assert(!document.querySelector('#objectUndoButton') && !document.querySelector('#objectRedoButton'), 'duplicate property undo controls removed');
+  assert([...document.querySelectorAll('header button, header label.button')].map(item => item.textContent.trim()).join('|') === '检测清单|导入图片|导出标注XML|导出可见层PNG|模型设置', 'header action order');
 
-  document.querySelector('#saveButton').click();
-  await waitFor(() => document.querySelector('#saveState').textContent.includes('已保存'), 'saved');
+  document.querySelector('#exportXmlButton').click();
+  await waitFor(() => document.querySelector('#saveState').textContent.includes('标注 XML 已导出'), 'XML exported');
+  const savedRevision = window.imageLabeling.store.document.revision;
+  window.imageLabeling.store.undo();
+  assert(window.imageLabeling.store.document.revision === savedRevision, 'undo after save must preserve revision');
+  const redoSize = window.imageLabeling.store.redoStack.length;
+  const originalConfirm = window.confirm;
+  window.confirm = () => false;
+  document.querySelector('#redoButton').click();
+  assert(window.imageLabeling.store.redoStack.length === redoSize, 'cancelled redo must not change stack');
+  window.confirm = () => true;
+  document.querySelector('#redoButton').click();
+  assert(window.imageLabeling.store.redoStack.length === redoSize - 1, 'confirmed redo must apply');
+  window.confirm = originalConfirm;
+  window.imageLabeling.store.undo();
   const xmlResponse = await fetch('/api/v1/projects/' + window.imageLabeling.store.projectId + '/xml');
   const xml = await xmlResponse.text();
+  document.querySelector('#exportButton').click();
+  await waitFor(() => document.querySelector('#saveState').textContent.includes('可见层 PNG 已导出'), 'PNG exported');
 
   document.querySelector('#catalogButton').click();
   await waitFor(() => document.querySelector('#catalogDialog').open, 'catalog dialog');
@@ -166,7 +218,12 @@ const script = `(async () => {
   document.querySelector('#catalogCloseButton').click();
 
   window.fetch = originalFetch;
-  return JSON.stringify({hiddenByDefault, threeButtons, acceptAllEnabled, singleVisible, singleHidden, allVisible, allHiddenListStays, cards, layerNames, filtered, scope, undoEnabled, restored, saveState: document.querySelector('#saveState').textContent, xmlStatus: xmlResponse.status, saved: xml.includes('<annotation'), catalogChips, catalogStatus, catalogClosed, importedCatalogChips, importedCatalogStatus, settingsEndpoint, settingsKeyBlank, settingsKeyState, cacheEndpoint: cached.endpoint || '', cacheModel: cached.model || '', cacheHasApiKey: Object.hasOwn(cached, 'apiKey'), settingsClosed});
+  const checks = {hiddenByDefault, threeButtons, acceptAllEnabled, singleVisible, singleHidden, allVisible, allHiddenListStays, undoEnabled, restored, saved: xml.includes('<annotation'), catalogClosed, settingsKeyBlank, settingsClosed, noCachedKey: !Object.hasOwn(cached, 'apiKey')};
+  for (const [name, passed] of Object.entries(checks)) assert(passed, name);
+  assert(cards === 3, 'proposal card count');
+  assert(xmlResponse.status === 200, 'XML response status');
+  assert(catalogChips === 7 && importedCatalogChips === 2, 'catalog counts');
+  return JSON.stringify({ok: true, ...checks, cards, layerNames, filtered, scope, saveState: document.querySelector('#saveState').textContent, xmlStatus: xmlResponse.status, catalogStatus, importedCatalogStatus, settingsEndpoint, settingsKeyState, cacheEndpoint: cached.endpoint || '', cacheModel: cached.model || ''});
 })()`;
 
 const result = await send('Runtime.evaluate', {expression: script, awaitPromise: true, returnByValue: true});

@@ -9,6 +9,17 @@ async function responseValue(response) {
   return value;
 }
 
+async function responseBlob(response) {
+  if (!response.ok) {
+    const value = await response.json().catch(() => ({error: `HTTP ${response.status}`}));
+    const error = new Error(value.error || value.message || `HTTP ${response.status}`);
+    error.status = response.status;
+    error.issues = value.issues || [];
+    throw error;
+  }
+  return response.blob();
+}
+
 export async function createProject(image, catalog) {
   const body = new FormData();
   body.append('image', image);
@@ -29,6 +40,8 @@ export async function saveDocument(projectId, document, summary = 'Manual save')
 export async function importXml(projectId, xml) {
   return responseValue(await fetch(`/api/v1/projects/${projectId}/xml/import`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({xml})}));
 }
+export async function downloadXml(projectId) { return responseBlob(await fetch(`/api/v1/projects/${projectId}/xml`)); }
+export async function downloadFile(url) { return responseBlob(await fetch(url)); }
 export async function exportPng(projectId, document, mode = 'visible', layerIds = [], includeLabels = true) {
   return responseValue(await fetch(`/api/v1/projects/${projectId}/exports/png`, {
     method: 'POST',
